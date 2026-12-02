@@ -1,0 +1,51 @@
+# Baseline: "well-tuned" GitHub Actions YAML (no Dagger).
+# Three parallel jobs, each using its native cache (setup-go, golangci-lint-action, buildx gha cache).
+name: plain
+run-name: plain ${{ inputs.runner }} ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        options: [ubuntu-24.04, ubuntu-24.04-arm]
+        default: ubuntu-24.04
+      tag:
+        description: free-form label used by the bench driver
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+
+  lint:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+
+  image:
+    runs-on: ${{ inputs.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          cache-from: type=gha,scope=${{ inputs.runner }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.runner }}

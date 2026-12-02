@@ -1,0 +1,10 @@
+scenario,run,seconds,exit_code
+cold,1,34.56,0
+warm-noop,1,2.06,0
+warm-change,1,5.79,0
+cold,2,29.72,0
+warm-noop,2,1.83,0
+warm-change,2,6.6,0
+cold,3,38.31,0
+warm-noop,3,1.84,0
+warm-change,3,5.89,0

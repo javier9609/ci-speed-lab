@@ -1,0 +1,57 @@
+# CodeBuild Lambda compute (ARM, Firecracker): fastest start, but no Docker/root.
+#   native - go test + golangci-lint directly on the Lambda host (no image build possible)
+#   thin   - Dagger CLI as a thin client to a warm remote engine (needs `engine`)
+name: lambda
+run-name: lambda ${{ inputs.mode }} ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [native, thin]
+        default: native
+      engine:
+        description: DAGGER_ENGINE for thin mode (ssh://dagger@host)
+        default: ""
+      memory:
+        type: choice
+        options: [2GB, 4GB, 8GB, 10GB]
+        default: 4GB
+      tag:
+        default: manual
+
+permissions:
+  contents: read
+
+env:
+  DAGGER_VERSION: 1.0.0-beta.31
+  DAGGER_NO_UPDATE_CHECK: "1"
+  GOTOOLCHAIN: auto  # Lambda image ships go1.21; go.mod asks for 1.26
+
+jobs:
+  check:
+    runs-on: codebuild-ci-speed-lab-lambda-${{ github.run_id }}-${{ github.run_attempt }}-arm-lambda-go1.21-${{ inputs.memory }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: native - test + lint
+        if: inputs.mode == 'native'
+        run: |
+          export GOPATH=/tmp/go GOCACHE=/tmp/gocache PATH=/tmp/go/bin:$PATH
+          go test ./...
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b /tmp/go/bin
+          golangci-lint run
+
+      - name: thin - dagger check on remote engine
+        if: inputs.mode == 'thin'
+        env:
+          DAGGER_ENGINE: ${{ inputs.engine }}
+          KEY: ${{ secrets.DAGGER_ENGINE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DAGGER_ENGINE_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=$DAGGER_VERSION BIN_DIR=/tmp/bin sh
+          /tmp/bin/dagger check --progress=plain

@@ -1,0 +1,26 @@
+"""
+Builds the service's container image from the repo Dockerfile.
+"""
+type Image {
+  """
+  Only the files the Dockerfile needs, so unrelated edits (docs, CI config) stay cache hits.
+  """
+  let src(ws: Workspace!): Directory! {
+    ws.directory("/", include: ["Dockerfile", "go.mod", "go.sum", "cmd/**", "internal/**"])
+  }
+
+  """
+  Build the container image for the engine's native platform.
+  """
+  pub build(ws: Workspace!): Container! {
+    src(ws).dockerBuild
+  }
+
+  """
+  The image builds.
+  """
+  pub buildCheck(ws: Workspace!): Void @check {
+    build(ws).sync
+    null
+  }
+}

@@ -1,0 +1,11 @@
+version: "2"
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - misspell
+  exclusions:
+    rules:
+      # the test helper closes bodies via t.Cleanup, which bodyclose can't see
+      - path: _test\.go
+        linters: [bodyclose]

@@ -1,0 +1,18 @@
+[modules.go]
+source = "dagger.io/go"
+
+[modules.golangci-lint]
+source = "dagger.io/go/golangci-lint"
+
+[modules.dang-sdk]
+source = "dagger.io/sdk/dang"
+
+[sdks.dang]
+module = "dang-sdk"
+
+[modules.image]
+source = ".dagger/modules/image"
+
+[sdks.dang.scopes.".dagger/modules/image"]
+is-module = true
+name = "image"

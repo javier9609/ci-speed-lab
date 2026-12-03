@@ -48,6 +48,7 @@ phase idle-after-cold; sleep 30
 printf '\n// mem %s\n' "$(date +%s)" >> internal/todo/store.go
 run warm-change check --progress=plain
 run warm-noop check --progress=plain
+git checkout -- internal/todo/store.go
 phase idle-after-warm; sleep 60
 kill $SP
 

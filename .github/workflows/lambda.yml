@@ -56,12 +56,14 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.DAGGER_ENGINE_KNOWN_HOSTS }}
         run: |
           command -v ssh || { echo "::error::no ssh client on this Lambda image"; exit 1; }
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # ssh resolves ~ from the passwd entry, not $HOME, so use explicit paths
+          install -m 700 -d /tmp/ssh
+          printf '%s\n' "$KEY" > /tmp/ssh/id && chmod 600 /tmp/ssh/id
+          printf '%s\n' "$KNOWN_HOSTS" > /tmp/ssh/known_hosts
           curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=$DAGGER_VERSION BIN_DIR=/tmp/bin sh
           # The Dagger CLI can't exec ssh here (Go fork/exec -> EPERM in the Lambda sandbox),
           # but node can: relay a local unix socket over ssh and point Dagger at it.
-          node spikes/lambda/ssh-relay.js /tmp/dagger.sock "${DAGGER_ENGINE#ssh://}" &
+          node spikes/lambda/ssh-relay.js /tmp/dagger.sock "${DAGGER_ENGINE#ssh://}" \
+            -i /tmp/ssh/id -o IdentitiesOnly=yes -o UserKnownHostsFile=/tmp/ssh/known_hosts &
           for _ in $(seq 1 50); do [ -S /tmp/dagger.sock ] && break; sleep 0.1; done
           DAGGER_ENGINE=unix:///tmp/dagger.sock timeout 300 /tmp/bin/dagger check --progress=plain

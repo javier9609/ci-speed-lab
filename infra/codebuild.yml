@@ -16,6 +16,14 @@ Parameters:
     AllowedValues: ["true", "false"]
     Default: "false"
     Description: set true after the CodeConnections connection is AVAILABLE
+  CreateBuildspecProjects:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: plain (non-runner) buildspec projects; needs secret ci-speed-lab/engine-ssh
+  EngineHost:
+    Type: String
+    Default: dagger@34.206.175.200
   CreateFleet:
     Type: String
     AllowedValues: ["true", "false"]
@@ -24,6 +32,7 @@ Parameters:
 
 Conditions:
   Projects: !Equals [!Ref CreateProjects, "true"]
+  Buildspec: !Equals [!Ref CreateBuildspecProjects, "true"]
   Fleet: !And [!Condition Projects, !Equals [!Ref CreateFleet, "true"]]
 
 Resources:
@@ -51,6 +60,9 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/ci-speed-lab-*
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:ci-speed-lab/engine-ssh-*
               - Effect: Allow
                 Action:
                   - codeconnections:GetConnection
@@ -139,6 +151,71 @@ Resources:
         Webhook: true
         FilterGroups:
           - - { Type: EVENT, Pattern: WORKFLOW_JOB_QUEUED }
+            - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
+      LogsConfig:
+        CloudWatchLogs: { Status: ENABLED, GroupName: /aws/codebuild/ci-speed-lab-lambda }
+      TimeoutInMinutes: 15
+
+  # Plain buildspec projects: the push webhook starts the build directly (no GitHub Actions
+  # runner download/registration); CodeBuild reports the result as a commit status.
+  BuildspecEc2Project:
+    Type: AWS::CodeBuild::Project
+    Condition: Buildspec
+    Properties:
+      Name: ci-speed-lab-bs-ec2-arm
+      ServiceRole: !GetAtt BuildRole.Arn
+      Artifacts: { Type: NO_ARTIFACTS }
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/amazonlinux-aarch64-standard:3.0
+        PrivilegedMode: true
+      Source:
+        Type: GITHUB
+        Location: !Ref RepoUrl
+        BuildSpec: buildspec/ec2-arm.yml
+        GitCloneDepth: 1
+        ReportBuildStatus: true
+        Auth:
+          Type: CODECONNECTIONS
+          Resource: !GetAtt GitHubConnection.ConnectionArn
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: PUSH }
+            - { Type: HEAD_REF, Pattern: ^refs/heads/main$ }
+            - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
+      LogsConfig:
+        CloudWatchLogs: { Status: ENABLED, GroupName: /aws/codebuild/ci-speed-lab-arm }
+      TimeoutInMinutes: 30
+
+  BuildspecLambdaProject:
+    Type: AWS::CodeBuild::Project
+    Condition: Buildspec
+    Properties:
+      Name: ci-speed-lab-bs-lambda-arm
+      ServiceRole: !GetAtt BuildRole.Arn
+      Artifacts: { Type: NO_ARTIFACTS }
+      Environment:
+        Type: ARM_LAMBDA_CONTAINER
+        ComputeType: BUILD_LAMBDA_4GB
+        Image: aws/codebuild/amazonlinux-aarch64-lambda-standard:nodejs20
+        EnvironmentVariables:
+          - { Name: ENGINE_HOST, Value: !Ref EngineHost }
+      Source:
+        Type: GITHUB
+        Location: !Ref RepoUrl
+        BuildSpec: buildspec/lambda-arm.yml
+        GitCloneDepth: 1
+        ReportBuildStatus: true
+        Auth:
+          Type: CODECONNECTIONS
+          Resource: !GetAtt GitHubConnection.ConnectionArn
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: PUSH }
+            - { Type: HEAD_REF, Pattern: ^refs/heads/main$ }
             - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
       LogsConfig:
         CloudWatchLogs: { Status: ENABLED, GroupName: /aws/codebuild/ci-speed-lab-lambda }

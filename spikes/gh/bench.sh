@@ -11,7 +11,7 @@ set -euo pipefail
 WF="$1"; RUNS="$2"; shift 2
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 REPO="${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
-OUT="$ROOT/results/gh.csv"
+OUT="${OUT:-$ROOT/results/gh.csv}"
 [ -f "$OUT" ] || echo "workflow,inputs,run,run_id,queue_s,exec_s,total_s,conclusion" > "$OUT"
 
 fields=(); label=""

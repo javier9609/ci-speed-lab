@@ -18,6 +18,10 @@ on:
         type: choice
         options: [2GB, 4GB, 8GB, 10GB]
         default: 4GB
+      mutate:
+        description: edit one Go file first (simulates a new commit; deps unchanged)
+        type: boolean
+        default: true
       tag:
         default: manual
 
@@ -36,6 +40,9 @@ jobs:
     runs-on: codebuild-ci-speed-lab-lambda-${{ github.run_id }}-${{ github.run_attempt }}-arm-lambda-nodejs20-${{ inputs.memory }}
     steps:
       - uses: actions/checkout@v7
+      - name: simulate a code change
+        if: inputs.mutate
+        run: printf '\n// run %s\n' "$GITHUB_RUN_ID" >> internal/todo/store.go
 
       - name: native - test + lint
         if: inputs.mode == 'native'

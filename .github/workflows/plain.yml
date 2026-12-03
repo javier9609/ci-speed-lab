@@ -10,6 +10,10 @@ on:
         type: choice
         options: [ubuntu-24.04, ubuntu-24.04-arm]
         default: ubuntu-24.04
+      mutate:
+        description: edit one Go file first (simulates a new commit; deps unchanged)
+        type: boolean
+        default: true
       tag:
         description: free-form label used by the bench driver
         default: manual
@@ -22,6 +26,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v7
+      - name: simulate a code change
+        if: inputs.mutate
+        run: printf '\n// run %s\n' "$GITHUB_RUN_ID" >> internal/todo/store.go
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -31,6 +38,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v7
+      - name: simulate a code change
+        if: inputs.mutate
+        run: printf '\n// run %s\n' "$GITHUB_RUN_ID" >> internal/todo/store.go
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -42,6 +52,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     steps:
       - uses: actions/checkout@v7
+      - name: simulate a code change
+        if: inputs.mutate
+        run: printf '\n// run %s\n' "$GITHUB_RUN_ID" >> internal/todo/store.go
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:

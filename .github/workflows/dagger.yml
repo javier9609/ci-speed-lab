@@ -16,6 +16,10 @@ on:
       engine:
         description: optional DAGGER_ENGINE (e.g. ssh://dagger@host, cloud); empty = start a local engine
         default: ""
+      mutate:
+        description: edit one Go file first (simulates a new commit; deps unchanged)
+        type: boolean
+        default: true
       tag:
         description: free-form label used by the bench driver
         default: manual
@@ -38,6 +42,9 @@ jobs:
       }}
     steps:
       - uses: actions/checkout@v7
+      - name: simulate a code change
+        if: inputs.mutate
+        run: printf '\n// run %s\n' "$GITHUB_RUN_ID" >> internal/todo/store.go
 
       - name: Install Dagger CLI
         run: |

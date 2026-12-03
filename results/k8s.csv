@@ -1,0 +1,11 @@
+scenario,workflow,inputs,run,run_id,queue_s,exec_s,total_s,conclusion,cache_after
+cold,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47183485786,3,71,74,"success",3.2G
+warm,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47183778500,3,15,18,"success",3.6G
+warm,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",2,47183863728,3,15,18,"success",3.6G
+warm,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",3,47183951793,3,14,17,"success",3.6G
+delete-pod,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47184187207,4,17,21,"success",3.8G
+helm-reinstall,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47184408752,3,15,18,"success",4.0G
+kill-9,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47184662696,3,74,77,"success",3.3G
+vm-restart,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47185345067,31,79,110,"success",3.3G
+k3s-restart,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47186243589,3,24,27,"success",3.5G
+vm-restart-graceful,dagger,"k3s-gcp unix:///run/dagger/engine.sock true",1,47186944508,78,16,94,"success",3.7G

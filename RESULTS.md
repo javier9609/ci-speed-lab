@@ -36,22 +36,47 @@ The push webhook starts the build directly, and the result appears on the commit
 
 The webhook delivered within 1 s of the push. Without the runner, there's no ~10 s of runner download and registration, so **Lambda's ~1.5 s Firecracker provisioning shows up directly**. This is the fastest push-to-green measured in the spike.
 
-Raw data: `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/codebuild-buildspec.csv`, `results/local-*.csv`.
+Raw data: `results/k8s.csv`, `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/codebuild-buildspec.csv`, `results/local-*.csv`.
+
+### Dagger on Kubernetes (k3s, Helm chart, in-cluster runner)
+
+[spikes/k8s/](spikes/k8s/): one GCP Axion VM (c4a-standard-4, 4 vCPU ARM, us-east4) running k3s, the Dagger Helm chart `1.0.0-beta.31` as a DaemonSet (cache on hostPath), and one persistent GitHub Actions runner pod sharing the node's engine socket (`DAGGER_ENGINE=unix:///run/dagger/engine.sock`, no SSH). Same mutated `dagger check`.
+
+| Scenario | queue | exec | **total** | cache kept? |
+|---|---:|---:|---:|---|
+| cold (first run) | 3 | 71 | 74 | n/a |
+| warm (median of 3) | 3 | 15 | **18** | yes |
+| k3s service restart | 3 | 24 | 27 | yes |
+| engine pod deleted (graceful) | 4 | 17 | 21 | yes |
+| `helm uninstall` + install | 3 | 15 | 18 | yes |
+| engine `kill -9` | 3 | 74 | 77 | **no**, cache reset |
+| VM stop/start, default k3s | 31 | 79 | 110 | **no**, cache reset |
+| VM stop/start, graceful node shutdown | 78* | 16 | 94* | yes |
+
+\* Runner pod reinstalling and re-registering after boot. The engine itself was warm.
+
+- **Fastest setup in the whole spike: 18 s push-to-green**, about 2.5× faster than cached YAML. Queueing is 3 s (an idle persistent runner), and there is no network hop to the engine.
+- **The cache persists across pod, chart and k3s restarts** because it lives on the node's disk (hostPath `/var/lib/dagger-<release>`), as the docs say. Each node has its own cache, so a new or replaced node starts cold.
+- **It does not survive an unclean stop.** After `kill -9`, an OOM kill, or a node shutdown that doesn't drain the pod, the engine logs `local cache state invalid; resetting ... database was not closed cleanly` and throws away the *whole* cache (3.6 GB to 110 MB). On a VM stop, stock k3s gave the engine about 2 s before `got 3 SIGTERM/SIGINTs, forcing shutdown`. Fix: kubelet graceful node shutdown (`shutdownGracePeriod: 90s`), plus logind `InhibitDelayMaxSec=90`. On Ubuntu, that logind file must sort after `unattended-upgrades-logind-maxdelay.conf`, which caps it at 30 s. On managed clusters: drain nodes before maintenance, avoid spot/preemptible nodes for engines, and give the engine pod a memory limit with headroom.
+- Cold builds were faster than on any hosted runner (74 s vs 96–119 s), on a 4 vCPU Axion VM.
 
 ## Findings
 
 1. **Dagger's speed comes from a persistent cache, and ephemeral runners throw it away.** On any fresh machine (GitHub hosted, CodeBuild on-demand, even a CodeBuild *reserved fleet*), the engine starts empty: 100–160 s, 2–3× slower than cached YAML.
-2. **A single warm engine ([infra/engine.yml](infra/engine.yml), c7g.xlarge) changes the picture.** CI becomes a thin client, and every setup hits 30–38 s, faster than the best-tuned YAML (45–49 s). It's also the *same* `dagger check` you run locally, with no YAML logic to debug.
-3. **CodeBuild reserved fleets don't keep the Dagger cache.** Each build runs in a fresh container on the fleet instance, so the engine (Docker-in-Docker) starts empty. Queueing was also worse (46 s median), apparently while the single instance resets between builds. Fleets also bill at least 1 hour per instance: deletion stays `PENDING_DELETION` until that hour is up.
-4. **Firecracker start is real, but the GitHub runner setup hides it.** CodeBuild Lambda `PROVISIONING` averaged **1.5 s** (EC2: about 10 s queued plus provisioning). End-to-end queue was still 12–15 s, spent on webhook delivery plus downloading and registering the runner. GitHub's own runners picked up jobs in 3–6 s.
-5. **Lambda compute can't run Docker or the engine, but works as a thin client.** Two gotchas:
+2. **The best setup is a runner next to a persistent engine:** k3s + Dagger Helm chart + in-cluster runner, **18 s** (see above). Engine cache durability depends on clean shutdowns: any hard kill wipes it.
+3. **A single warm engine ([infra/engine.yml](infra/engine.yml), c7g.xlarge) changes the picture.** CI becomes a thin client, and every setup hits 30–38 s, faster than the best-tuned YAML (45–49 s). It's also the *same* `dagger check` you run locally, with no YAML logic to debug.
+4. **CodeBuild reserved fleets don't keep the Dagger cache.** Each build runs in a fresh container on the fleet instance, so the engine (Docker-in-Docker) starts empty. Queueing was also worse (46 s median), apparently while the single instance resets between builds. Fleets also bill at least 1 hour per instance: deletion stays `PENDING_DELETION` until that hour is up.
+5. **Firecracker start is real, but the GitHub runner setup hides it.** CodeBuild Lambda `PROVISIONING` averaged **1.5 s** (EC2: about 10 s queued plus provisioning). End-to-end queue was still 12–15 s, spent on webhook delivery plus downloading and registering the runner. GitHub's own runners picked up jobs in 3–6 s.
+6. **Lambda compute can't run Docker or the engine, but works as a thin client.** Two gotchas:
    - The `go1.21` Lambda image is Amazon Linux 2 (glibc 2.26), and the GitHub runner's Node 24 won't start on it. Use the `nodejs20` image (AL2023).
    - The Dagger CLI's own `fork/exec ssh` is blocked with `EPERM` in the Lambda sandbox, while bash and node can exec ssh. The workaround is [spikes/lambda/ssh-relay.js](spikes/lambda/ssh-relay.js), a unix socket relayed over ssh, with `DAGGER_ENGINE=unix://`.
-6. **The arm64 engine serves x64 clients transparently.** GitHub x64 runners using the Graviton engine build arm64 images. To publish multi-arch images you'd add a `platform` argument or a second engine.
-7. **Dagger 1.0 beta churn:** the docs say beta.18 to 20, but the official Go module needs ≥ beta.26. The installer's `latest` is still 0.21.12. Pin versions.
+7. **The arm64 engine serves x64 clients transparently.** GitHub x64 runners using the Graviton engine build arm64 images. To publish multi-arch images you'd add a `platform` argument or a second engine.
+8. **Dagger 1.0 beta churn:** the docs say beta.18 to 20, but the official Go module needs ≥ beta.26. The installer's `latest` is still 0.21.12. Pin versions.
 
 ## Not done / next
 - **Dagger Cloud** (`--engine=cloud`, Cloud Checks with no runner): needs an account sign-up.
 - **Security of the warm engine:** the SSH key can only run `buildctl dial-stdio`, but anyone holding it can run privileged containers on that host. For real use, keep it in a VPC (CodeBuild VPC config, or self-hosted runners next to it), use `tls://` with client certificates, or run one engine per trust boundary. Fork pull requests never get the key, because GitHub doesn't expose secrets to them.
+- **ARC ephemeral runners** (autoscaling runner sets) instead of one persistent runner: this adds pod start and registration time to each job, and needs a GitHub App or PAT in the cluster. A pod with tools preinstalled (not `apt-get` at boot) would also remove most of the 78 s re-registration seen after a reboot.
+- **k8s security:** any pod that can reach the engine socket can effectively get root on the node (privileged engine). Keep CI engines on dedicated, tainted nodes, and only trusted repos on those runners.
 - **Cache growth/GC** on the engine disk, and **concurrency** (many PRs at once on one engine) are untested.
 - **Lambda MicroVMs** with a pre-warmed engine snapshot: would combine ~1.5 s provisioning with a warm cache, but without the GitHub runner integration overhead you'd need your own webhook.

@@ -24,7 +24,19 @@
 Local (M-series Mac, local engine): cold 30–38 s · nothing changed **1.9 s** · one file changed **~6 s**.
 Laptop → warm engine in us-east-1 (~80 ms per round trip): nothing changed 14.6 s · one file changed 24.9 s.
 
-Raw data: `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/local-*.csv`.
+### Plain CodeBuild projects (buildspec, no GitHub Actions runner)
+
+The push webhook starts the build directly, and the result appears on the commit as a status check ([infra/codebuild-buildspec.yml](infra/codebuild-buildspec.yml), [buildspec/](buildspec/)). `total` runs from the push finishing (or the API call) to the build ending. Medians of 4 runs (3 plus 1 smoke run):
+
+| Setup | Compute | provisioning | build phase | **total** |
+|---|---|---:|---:|---:|
+| Dagger thin client → warm engine (push) | CodeBuild Lambda ARM 4 GB | **1.5** | 21 | **27** (22–33) |
+| Dagger → warm engine (start-build) | CodeBuild EC2 ARM 4 vCPU | 7 | 14.5 | **28** |
+| Dagger, local engine (push) | CodeBuild EC2 ARM 4 vCPU | 7 | 110 | 124 |
+
+The webhook delivered within 1 s of the push. Without the runner, there's no ~10 s of runner download and registration, so **Lambda's ~1.5 s Firecracker provisioning shows up directly**. This is the fastest push-to-green measured in the spike.
+
+Raw data: `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/codebuild-buildspec.csv`, `results/local-*.csv`.
 
 ## Findings
 

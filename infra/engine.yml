@@ -1,0 +1,92 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ci-speed-lab: one always-warm Dagger engine on Graviton. Clients connect with
+  DAGGER_ENGINE=ssh://dagger@<ip>. The SSH key is restricted (forced command) to
+  `docker exec -i dagger-engine buildctl dial-stdio`. Delete the stack to tear down.
+
+Parameters:
+  ClientPublicKey:
+    Type: String
+    Description: ed25519 public key allowed to dial the engine
+  DaggerVersion:
+    Type: String
+    Default: v1.0.0-beta.31
+  InstanceType:
+    Type: String
+    Default: c7g.xlarge  # 4 vCPU / 8 GiB, roughly a GitHub 4-vCPU runner
+  VolumeSizeGiB:
+    Type: Number
+    Default: 100
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Resources:
+  EngineSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: ci-speed-lab dagger engine (ssh, key-only, forced command)
+      SecurityGroupIngress:
+        # GitHub-hosted runners and CodeBuild use wide, changing IP ranges
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: 0.0.0.0/0 }
+      Tags: [{ Key: Name, Value: ci-speed-lab-engine }]
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  Engine:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds: [!GetAtt EngineSG.GroupId]
+      MetadataOptions: { HttpTokens: required }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: !Ref VolumeSizeGiB, VolumeType: gp3, Iops: 6000, Encrypted: true }
+      Tags: [{ Key: Name, Value: ci-speed-lab-engine }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          dnf install -y docker
+          systemctl enable --now docker
+          docker pull registry.dagger.io/engine:${DaggerVersion}
+          docker run -d --name dagger-engine --privileged --restart always \
+            -v dagger-engine:/var/lib/dagger registry.dagger.io/engine:${DaggerVersion}
+          useradd -m -G docker dagger
+          install -d -m 700 -o dagger -g dagger /home/dagger/.ssh
+          echo 'command="docker exec -i dagger-engine buildctl dial-stdio",no-pty,no-port-forwarding,no-agent-forwarding,no-X11-forwarding ${ClientPublicKey}' \
+            > /home/dagger/.ssh/authorized_keys
+          chown dagger:dagger /home/dagger/.ssh/authorized_keys && chmod 600 /home/dagger/.ssh/authorized_keys
+          # key-only auth; many concurrent CI sessions
+          printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nMaxSessions 64\nMaxStartups 64:30:128\n' \
+            > /etc/ssh/sshd_config.d/90-ci-speed-lab.conf
+          systemctl reload sshd
+
+  EngineEIP:
+    Type: AWS::EC2::EIP
+    Properties:
+      InstanceId: !Ref Engine
+      Tags: [{ Key: Name, Value: ci-speed-lab-engine }]
+
+Outputs:
+  EngineUrl:
+    Value: !Sub ssh://dagger@${EngineEIP}
+  PublicIp:
+    Value: !Ref EngineEIP
+  InstanceId:
+    Value: !Ref Engine

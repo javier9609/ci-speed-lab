@@ -1,0 +1,13 @@
+workflow,inputs,run,run_id,queue_s,exec_s,total_s,conclusion
+plain,"ubuntu-24.04",1,47020148920,6,50,56,"success"
+plain,"ubuntu-24.04-arm",1,47020149244,8,52,60,"success"
+plain,"ubuntu-24.04-arm",2,47020308058,7,26,33,"success"
+plain,"ubuntu-24.04",2,47020306046,4,30,34,"success"
+dagger,"gh-arm",1,47020149042,8,99,107,"success"
+dagger,"gh-x64",1,47020149068,6,105,111,"success"
+plain,"ubuntu-24.04-arm",3,47020398024,6,17,23,"success"
+plain,"ubuntu-24.04",3,47020403307,5,24,29,"success"
+dagger,"gh-arm",2,47020428793,5,91,96,"success"
+dagger,"gh-x64",2,47020434933,3,121,124,"success"
+dagger,"gh-arm",3,47020656192,6,96,102,"success"
+dagger,"gh-x64",3,47020724702,3,116,119,"success"

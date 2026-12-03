@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  ci-speed-lab spikes: CodeBuild-hosted GitHub Actions runners (ARM EC2, ARM Lambda,
+  optional reserved ARM fleet). Delete the stack to tear everything down.
+
+Parameters:
+  RepoUrl:
+    Type: String
+    Default: https://github.com/javier9609/ci-speed-lab
+  GitHubActorId:
+    Type: String
+    Description: numeric GitHub user id allowed to trigger runner builds
+    Default: "178825292"
+  CreateProjects:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: set true after the CodeConnections connection is AVAILABLE
+  CreateFleet:
+    Type: String
+    AllowedValues: ["true", "false"]
+    Default: "false"
+    Description: reserved ARM fleet (bills while it exists)
+
+Conditions:
+  Projects: !Equals [!Ref CreateProjects, "true"]
+  Fleet: !And [!Condition Projects, !Equals [!Ref CreateFleet, "true"]]
+
+Resources:
+  GitHubConnection:
+    Type: AWS::CodeConnections::Connection
+    Properties:
+      ConnectionName: ci-speed-lab-github
+      ProviderType: GitHub
+
+  BuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ci-speed-lab-codebuild
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: codebuild.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: build
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/codebuild/ci-speed-lab-*
+              - Effect: Allow
+                Action:
+                  - codeconnections:GetConnection
+                  - codeconnections:GetConnectionToken
+                  - codeconnections:UseConnection
+                  - codestar-connections:GetConnection
+                  - codestar-connections:GetConnectionToken
+                  - codestar-connections:UseConnection
+                Resource:
+                  - !GetAtt GitHubConnection.ConnectionArn
+                  - !Sub
+                    - arn:${AWS::Partition}:codestar-connections:${AWS::Region}:${AWS::AccountId}:connection/${Id}
+                    - Id: !Select [1, !Split ["connection/", !GetAtt GitHubConnection.ConnectionArn]]
+
+  LogGroupArm:
+    Type: AWS::Logs::LogGroup
+    Condition: Projects
+    Properties:
+      LogGroupName: /aws/codebuild/ci-speed-lab-arm
+      RetentionInDays: 7
+
+  LogGroupLambda:
+    Type: AWS::Logs::LogGroup
+    Condition: Projects
+    Properties:
+      LogGroupName: /aws/codebuild/ci-speed-lab-lambda
+      RetentionInDays: 7
+
+  ArmFleet:
+    Type: AWS::CodeBuild::Fleet
+    Condition: Fleet
+    Properties:
+      Name: ci-speed-lab-arm
+      BaseCapacity: 1
+      EnvironmentType: ARM_CONTAINER
+      ComputeType: BUILD_GENERAL1_MEDIUM
+      OverflowBehavior: QUEUE
+
+  ArmProject:
+    Type: AWS::CodeBuild::Project
+    Condition: Projects
+    DependsOn: LogGroupArm
+    Properties:
+      Name: ci-speed-lab-arm
+      ServiceRole: !GetAtt BuildRole.Arn
+      Artifacts: { Type: NO_ARTIFACTS }
+      Environment:
+        Type: ARM_CONTAINER
+        ComputeType: BUILD_GENERAL1_MEDIUM
+        Image: aws/codebuild/amazonlinux-aarch64-standard:3.0
+        PrivilegedMode: true
+      Source:
+        Type: GITHUB
+        Location: !Ref RepoUrl
+        Auth:
+          Type: CODECONNECTIONS
+          Resource: !GetAtt GitHubConnection.ConnectionArn
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: WORKFLOW_JOB_QUEUED }
+            - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
+      LogsConfig:
+        CloudWatchLogs: { Status: ENABLED, GroupName: /aws/codebuild/ci-speed-lab-arm }
+      TimeoutInMinutes: 30
+
+  LambdaProject:
+    Type: AWS::CodeBuild::Project
+    Condition: Projects
+    DependsOn: LogGroupLambda
+    Properties:
+      Name: ci-speed-lab-lambda
+      ServiceRole: !GetAtt BuildRole.Arn
+      Artifacts: { Type: NO_ARTIFACTS }
+      Environment:
+        Type: ARM_LAMBDA_CONTAINER
+        ComputeType: BUILD_LAMBDA_4GB
+        Image: aws/codebuild/amazonlinux-aarch64-lambda-standard:go1.21
+      Source:
+        Type: GITHUB
+        Location: !Ref RepoUrl
+        Auth:
+          Type: CODECONNECTIONS
+          Resource: !GetAtt GitHubConnection.ConnectionArn
+      Triggers:
+        Webhook: true
+        FilterGroups:
+          - - { Type: EVENT, Pattern: WORKFLOW_JOB_QUEUED }
+            - { Type: ACTOR_ACCOUNT_ID, Pattern: !Sub "^${GitHubActorId}$" }
+      LogsConfig:
+        CloudWatchLogs: { Status: ENABLED, GroupName: /aws/codebuild/ci-speed-lab-lambda }
+      TimeoutInMinutes: 15
+
+Outputs:
+  ConnectionArn:
+    Value: !GetAtt GitHubConnection.ConnectionArn
+  ConnectionConsoleUrl:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/codesuite/settings/connections

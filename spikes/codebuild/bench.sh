@@ -7,6 +7,7 @@
 # Usage: spikes/codebuild/bench.sh push <runs>
 #        spikes/codebuild/bench.sh api <runs> ssh://dagger@host
 set -euo pipefail
+export TZ=UTC  # aws cli prints local time; the jq parser assumes UTC
 MODE="$1"; RUNS="$2"; ENGINE="${3:-}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/results/codebuild-buildspec.csv"

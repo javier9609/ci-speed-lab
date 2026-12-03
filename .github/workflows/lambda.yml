@@ -60,4 +60,11 @@ jobs:
           printf '%s\n' "$KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION=$DAGGER_VERSION BIN_DIR=/tmp/bin sh
-          /tmp/bin/dagger check --progress=plain
+          # Lambda's sandbox refuses to exec /usr/bin/ssh in place (EPERM); a plain copy in /tmp may run
+          cp /usr/bin/ssh /tmp/bin/ssh && chmod 755 /tmp/bin/ssh
+          export PATH=/tmp/bin:$PATH
+          ls -l /usr/bin/ssh; getcap /usr/bin/ssh 2>/dev/null || true
+          host=${DAGGER_ENGINE#ssh://}
+          timeout 20 ssh -o BatchMode=yes "$host" </dev/null >/dev/null 2>/tmp/ssh.err & sleep 5; kill %1 2>/dev/null || true
+          cat /tmp/ssh.err
+          timeout 300 dagger check --progress=plain

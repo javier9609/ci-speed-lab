@@ -36,7 +36,7 @@ The push webhook starts the build directly, and the result appears on the commit
 
 The webhook delivered within 1 s of the push. Without the runner, there's no ~10 s of runner download and registration, so **Lambda's ~1.5 s Firecracker provisioning shows up directly**. This is the fastest push-to-green measured in the spike.
 
-Raw data: `results/k8s.csv`, `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/codebuild-buildspec.csv`, `results/local-*.csv`.
+Raw data: `results/mem-*.csv`, `results/k8s.csv`, `results/batch.csv` (mutated runs), `results/gh.csv` (first round and smoke runs), `results/codebuild-buildspec.csv`, `results/local-*.csv`.
 
 ### Dagger on Kubernetes (k3s, Helm chart, in-cluster runner)
 
@@ -59,6 +59,25 @@ Raw data: `results/k8s.csv`, `results/batch.csv` (mutated runs), `results/gh.csv
 - **The cache persists across pod, chart and k3s restarts** because it lives on the node's disk (hostPath `/var/lib/dagger-<release>`), as the docs say. Each node has its own cache, so a new or replaced node starts cold.
 - **It does not survive an unclean stop.** After `kill -9`, an OOM kill, or a node shutdown that doesn't drain the pod, the engine logs `local cache state invalid; resetting ... database was not closed cleanly` and throws away the *whole* cache (3.6 GB to 110 MB). On a VM stop, stock k3s gave the engine about 2 s before `got 3 SIGTERM/SIGINTs, forcing shutdown`. Fix: kubelet graceful node shutdown (`shutdownGracePeriod: 90s`), plus logind `InhibitDelayMaxSec=90`. On Ubuntu, that logind file must sort after `unattended-upgrades-logind-maxdelay.conf`, which caps it at 30 s. On managed clusters: drain nodes before maintenance, avoid spot/preemptible nodes for engines, and give the engine pod a memory limit with headroom.
 - Cold builds were faster than on any hosted runner (74 s vs 96–119 s), on a 4 vCPU Axion VM.
+
+### Memory overhead (local engine, M-series Mac, Docker Desktop)
+
+[spikes/local/mem.sh](spikes/local/mem.sh) samples the engine container about every 4 s through a cold run, then a run with one changed file, then a no-change run, then 60 s idle (`results/mem-*.csv`). MB:
+
+| Phase | engine process RSS | all processes (engine + go/lint) | cgroup anon | cgroup total incl. page cache |
+|---|---:|---:|---:|---:|
+| fresh engine, idle | 250 | 270 | 188 | 255 |
+| cold `dagger check` (peak) | 800 | **1,740** | 1,400 | 4,940 |
+| idle after cold | 880 | 890 | 780 | 4,670 |
+| one file changed (peak) | 880 | 1,025 | 820 | 4,920 |
+| idle after warm | **690** (600 anon) | 700 | 600 | 4,690 |
+| `dagger` CLI client (peak RSS) | cold 206 · warm 105 · no-op 81 | | | |
+
+- **The engine service itself costs about 250 MB when fresh, and about 0.7–0.9 GB once it has served builds.** That's the in-memory call cache and metadata DBs. The peak process RSS was 0.9 GB (`VmHWM`). It didn't shrink after 60 s idle. An engine left idle for about 6 hours earlier was back at about 200 MB, so it is released eventually.
+- **The build containers add the rest:** go test, golangci-lint and the image build take total RSS to about 1.7 GB at the cold peak, and about 1 GB when warm.
+- **About 3.6 GB of the cgroup is page cache** (`file`) from writing cache layers. The kernel can reclaim it, but it shows up in `docker stats` and in container memory metrics. `docker stats` showed about 1.2 GiB at the end.
+- **The CI-side client is light:** 80–200 MB. A 4 GB CodeBuild Lambda as a thin client is more than enough.
+- **Kubernetes sizing:** for a project this size, request about 1 Gi for the engine. Set any memory limit well above the build peak plus page-cache pressure (start at about 4 Gi, or leave it unlimited on dedicated nodes). **An OOM kill is an unclean stop, which wipes the whole cache** (see above), so a tight limit costs much more than the memory saves. Peaks scale with the build's parallelism and toolchains, so measure your real pipelines. Sampling every 4 s misses very short spikes.
 
 ## Findings
 

@@ -2,6 +2,8 @@
 #   gh-x64 / gh-arm  - GitHub-hosted standard runners (engine starts cold every run)
 #   cb-ec2-arm       - CodeBuild-hosted runner, on-demand ARM EC2 (privileged project)
 #   cb-fleet-arm     - CodeBuild-hosted runner on a reserved ARM fleet
+#   k3s-gcp          - self-hosted runner pod in k3s, next to the Dagger Helm chart engine
+#                      (pass engine=unix:///run/dagger/engine.sock); see spikes/k8s/
 # `engine` lets the CLI act as a thin client for a remote engine (ssh://..., cloud).
 name: dagger
 run-name: dagger ${{ inputs.target }} ${{ inputs.engine || 'local-engine' }} ${{ inputs.tag }}
@@ -11,7 +13,7 @@ on:
     inputs:
       target:
         type: choice
-        options: [gh-x64, gh-arm, cb-ec2-arm, cb-fleet-arm]
+        options: [gh-x64, gh-arm, cb-ec2-arm, cb-fleet-arm, k3s-gcp]
         default: gh-x64
       engine:
         description: optional DAGGER_ENGINE (e.g. ssh://dagger@host, cloud); empty = start a local engine
@@ -37,6 +39,7 @@ jobs:
       ${{
         inputs.target == 'gh-x64' && 'ubuntu-24.04' ||
         inputs.target == 'gh-arm' && 'ubuntu-24.04-arm' ||
+        inputs.target == 'k3s-gcp' && 'k3s-gcp' ||
         inputs.target == 'cb-ec2-arm' && format('codebuild-ci-speed-lab-arm-{0}-{1}', github.run_id, github.run_attempt) ||
         format('codebuild-ci-speed-lab-arm-{0}-{1}-fleet-ci-speed-lab-arm', github.run_id, github.run_attempt)
       }}

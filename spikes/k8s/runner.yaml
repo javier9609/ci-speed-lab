@@ -1,0 +1,41 @@
+# Persistent (non-ephemeral) GitHub Actions runner pod, label k3s-gcp, sharing the node's Dagger
+# engine socket. Registered with a 1-hour repo registration token (secret gh-runner/token), so no
+# long-lived GitHub credential lives in the cluster.
+apiVersion: v1
+kind: Namespace
+metadata: { name: ci }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: gh-runner, namespace: ci }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: gh-runner } }
+  template:
+    metadata: { labels: { app: gh-runner } }
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: runner
+          image: ghcr.io/actions/actions-runner:2.338.2
+          securityContext: { runAsUser: 0 }   # engine socket is root-owned
+          env:
+            - { name: RUNNER_ALLOW_RUNASROOT, value: "1" }
+            - { name: REPO_URL, value: https://github.com/javier9609/ci-speed-lab }
+            - name: TOKEN
+              valueFrom: { secretKeyRef: { name: gh-runner, key: token } }
+          command: [bash, -c]
+          args:
+            - |
+              set -e
+              apt-get update -qq && apt-get install -y -qq curl git >/dev/null
+              ./config.sh --unattended --url "$REPO_URL" --token "$TOKEN" --name "k3s-$HOSTNAME" \
+                --labels k3s-gcp --no-default-labels --replace --disableupdate
+              trap './config.sh remove --token "$TOKEN"' TERM
+              ./run.sh & wait $!
+          volumeMounts:
+            - { name: dagger-run, mountPath: /run/dagger }
+      volumes:
+        - name: dagger-run
+          hostPath: { path: /run/dagger-dagger-engine, type: Directory }

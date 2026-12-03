@@ -1,0 +1,5 @@
+# Dagger Helm chart (oci://registry.dagger.io/dagger-helm, 1.0.0-beta.31): DaemonSet, cache on
+# hostPath /var/lib/dagger-dagger-engine, socket on hostPath /run/dagger-dagger-engine/engine.sock
+fullnameOverride: dagger-engine
+engine:
+  kind: DaemonSet
